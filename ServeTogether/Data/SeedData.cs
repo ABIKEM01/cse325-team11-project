@@ -69,5 +69,50 @@ public static class SeedData
             });
             await db.SaveChangesAsync();
         }
+
+
+        var restorationDate = new DateTime(2026, 12, 5);
+
+        if (!await db.ServiceProjects.AnyAsync(
+            p => p.Title == "Community Park Restoration Day"))
+        {
+            db.ServiceProjects.Add(new ServiceProject
+            {
+                Title = "Community Park Restoration Day",
+
+                Description = "Join fellow community members as we restore our local park. Activities include collecting litter, clearing walking paths, planting flowers, and beautifying shared spaces. Bring comfortable clothing, water, and a willingness to serve!",
+
+                Location = "City Park, Main Entrance",
+
+                Date = restorationDate,
+
+                CreatedById = leader.Id,
+
+                Slots =
+                [
+                    new Slot
+                    {
+                        StartTime = restorationDate.AddHours(8),
+                        EndTime = restorationDate.AddHours(10),
+                        Capacity = 6
+                    },
+                    new Slot
+                    {
+                        StartTime = restorationDate.AddHours(10),
+                        EndTime = restorationDate.AddHours(12),
+                        Capacity = 8
+                    },
+                    new Slot
+                    {
+                        StartTime = restorationDate.AddHours(13),
+                        EndTime = restorationDate.AddHours(15),
+                        Capacity = 5
+                    }
+                ]
+            });
+
+            await db.SaveChangesAsync();
+        }
+
     }
 }
