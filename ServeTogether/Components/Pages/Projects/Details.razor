@@ -189,4 +189,32 @@ else
             isSubmitting = false;
         }
     }
+
+    private async Task CancelSignUp(int slotId)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            return;
+
+        isSubmitting = true;
+        feedbackMessage = null;
+
+        try
+        {
+            var result = await SignUpService.CancelAsync(slotId, userId);
+
+            feedbackMessage = result.Message;
+            feedbackSuccess = result.Success;
+
+            await LoadProject();
+        }
+        catch (Exception)
+        {
+            feedbackMessage = "Something went wrong. Please try again.";
+            feedbackSuccess = false;
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
 }

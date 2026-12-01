@@ -1,0 +1,167 @@
+﻿
+@page "/mycommitments"
+@rendermode InteractiveServer
+
+@using System.Security.Claims
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components
+
+@using ServeTogether.Data
+@using ServeTogether.Models
+@using ServeTogether.Services
+
+@inject ApplicationDbContext Db
+@inject SignUpService SignUpService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>My Commitments</PageTitle>
+
+<h1>My Commitments</h1>
+
+<p>View and manage the service projects you have signed up for.</p>
+
+@if (isLoading)
+{
+    <p>Loading your commitments...</p>
+}
+else if (string.IsNullOrWhiteSpace(userId))
+{
+    <div class="alert alert-warning">
+        Please <a href="/Account/Login">log in</a> to view your commitments.
+    </div>
+}
+else if (commitments.Count == 0)
+{
+    <div class="alert alert-info">
+        You haven't signed up for any service projects yet.
+        <a href="/projects">Browse available projects</a>.
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(feedbackMessage))
+    {
+        <div class="alert @(feedbackSuccess ? "alert-success" : "alert-warning")"
+             role="alert">
+            @feedbackMessage
+        </div>
+    }
+
+    @foreach (var commitment in commitments)
+    {
+        <div class="card p-4 mb-3">
+
+            <h4>@commitment.Slot?.ServiceProject?.Title</h4>
+
+            <p>
+                <strong>Date:</strong>
+                @commitment.Slot?.ServiceProject?.Date.ToString("D")
+            </p>
+
+            <p>
+                <strong>Location:</strong>
+                @commitment.Slot?.ServiceProject?.Location
+            </p>
+
+            <p>
+                <strong>Time:</strong>
+                @commitment.Slot?.StartTime.ToString("HH:mm") -
+                @commitment.Slot?.EndTime.ToString("HH:mm")
+            </p>
+
+            <button class="btn btn-danger"
+                    disabled="@isCancelling"
+                    @onclick="() => CancelCommitment(commitment.Id)">
+                Cancel commitment
+            </button>
+
+        </div>
+    }
+}
+
+@code {
+    private List<SignUp> commitments = new();
+
+    private string? userId;
+    private string? feedbackMessage;
+
+    private bool feedbackSuccess;
+    private bool isLoading = true;
+    private bool isCancelling;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState =
+            await AuthenticationStateProvider.GetAuthenticationStateAsync();
+
+        userId = authState.User.FindFirst(
+            ClaimTypes.NameIdentifier)?.Value;
+
+        await LoadCommitments();
+    }
+
+    private async Task LoadCommitments()
+    {
+        isLoading = true;
+
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            commitments = await Db.SignUps
+                .AsNoTracking()
+                .Include(s => s.Slot)
+                    .ThenInclude(slot => slot!.ServiceProject)
+                .Where(s => s.UserId == userId)
+                .OrderBy(s => s.Slot!.ServiceProject!.Date)
+                .ToListAsync();
+        }
+        else
+        {
+            commitments.Clear();
+        }
+
+        isLoading = false;
+    }
+
+    private async Task CancelCommitment(int signUpId)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            return;
+
+        var confirmed = await JS.InvokeAsync<bool>(
+            "confirm",
+            "Are you sure you want to cancel this commitment?"
+        );
+
+        if (!confirmed)
+            return;
+
+        isCancelling = true;
+        feedbackMessage = null;
+
+        try
+        {
+            var result = await SignUpService.CancelAsync(signUpId, userId);
+
+            feedbackMessage = result.Message;
+            feedbackSuccess = result.Success;
+
+            if (result.Success)
+            {
+                await LoadCommitments();
+            }
+        }
+        catch (Exception)
+        {
+            feedbackMessage =
+                "Something went wrong while cancelling your commitment. Please try again.";
+
+            feedbackSuccess = false;
+        }
+        finally
+        {
+            isCancelling = false;
+        }
+    }
+}
