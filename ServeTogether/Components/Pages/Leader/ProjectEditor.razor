@@ -1,0 +1,302 @@
+@page "/leader/projects/new"
+@page "/leader/projects/{Id:int}/edit"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = SeedData.LeaderRole)]
+
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using ServeTogether.Data
+@using ServeTogether.Models
+@using ServeTogether.Services
+
+@inject ProjectService ProjectService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+@*
+    One page for both creating and editing a project.
+    - /leader/projects/new          → empty form; after saving, goes to the edit URL
+    - /leader/projects/{id}/edit    → project form plus the time-slot manager
+*@
+
+<PageTitle>@(IsNew ? "New Project" : "Edit Project") | ServeTogether</PageTitle>
+
+<p><a href="/leader/projects">← Back to Manage Projects</a></p>
+
+<h1>@(IsNew ? "New project" : "Edit project")</h1>
+
+@if (!string.IsNullOrWhiteSpace(feedbackMessage))
+{
+    <div class="alert @(feedbackSuccess ? "alert-success" : "alert-danger")" role="status">
+        @feedbackMessage
+    </div>
+}
+
+@if (isLoading)
+{
+    <p>Loading project...</p>
+}
+else if (notFound)
+{
+    <div class="alert alert-warning" role="alert">
+        This project doesn't exist. It may have been deleted.
+        <a href="/leader/projects">Back to Manage Projects</a>
+    </div>
+}
+else
+{
+    <div class="row g-4">
+        <section class="col-lg-6" aria-labelledby="details-heading">
+            <h2 id="details-heading" class="h4">Project details</h2>
+
+            <EditForm Model="projectForm" OnValidSubmit="SaveProject">
+                <DataAnnotationsValidator />
+                <ValidationSummary class="text-danger" />
+
+                <div class="mb-3">
+                    <label for="title" class="form-label">Title</label>
+                    <InputText id="title" class="form-control" @bind-Value="projectForm.Title" />
+                    <ValidationMessage For="() => projectForm.Title" />
+                </div>
+
+                <div class="mb-3">
+                    <label for="date" class="form-label">Date</label>
+                    <InputDate id="date" class="form-control" @bind-Value="projectForm.Date" />
+                    <ValidationMessage For="() => projectForm.Date" />
+                    @if (!IsNew)
+                    {
+                        <div class="form-text">Changing the date moves all of this project's time slots to the new day.</div>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label for="location" class="form-label">Location</label>
+                    <InputText id="location" class="form-control" @bind-Value="projectForm.Location" />
+                    <ValidationMessage For="() => projectForm.Location" />
+                </div>
+
+                <div class="mb-3">
+                    <label for="description" class="form-label">Description <span class="text-body-secondary">(optional)</span></label>
+                    <InputTextArea id="description" class="form-control" rows="5" @bind-Value="projectForm.Description" />
+                    <ValidationMessage For="() => projectForm.Description" />
+                </div>
+
+                <button type="submit" class="btn btn-primary" disabled="@isSaving">
+                    @(isSaving ? "Saving..." : IsNew ? "Create project" : "Save changes")
+                </button>
+                <a class="btn btn-outline-secondary ms-2" href="/leader/projects">Cancel</a>
+            </EditForm>
+        </section>
+
+        @if (!IsNew && project is not null)
+        {
+            <section class="col-lg-6" aria-labelledby="slots-heading">
+                <h2 id="slots-heading" class="h4">Time slots</h2>
+
+                @if (project.Slots.Count == 0)
+                {
+                    <p class="text-body-secondary">No time slots yet. Members can't sign up until you add at least one.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table align-middle">
+                            <caption class="visually-hidden">Time slots for this project</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Time</th>
+                                    <th scope="col">Signed up</th>
+                                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var slot in project.Slots.OrderBy(s => s.StartTime))
+                                {
+                                    <tr>
+                                        <td>@slot.StartTime.ToString("HH:mm") – @slot.EndTime.ToString("HH:mm")</td>
+                                        <td>@slot.SignUps.Count of @slot.Capacity</td>
+                                        <td class="text-end">
+                                            <button type="button" class="btn btn-sm btn-outline-danger"
+                                                    disabled="@isSaving"
+                                                    aria-label="@($"Remove the {slot.StartTime:HH:mm} slot")"
+                                                    @onclick="() => RemoveSlot(slot)">
+                                                Remove
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                <div class="card card-body bg-body-tertiary">
+                    <h3 class="h5">Add a time slot</h3>
+                    <EditForm Model="slotForm" OnValidSubmit="AddSlot">
+                        <DataAnnotationsValidator />
+                        <ValidationSummary class="text-danger" />
+
+                        <div class="row g-2">
+                            <div class="col-sm-4">
+                                <label for="start" class="form-label">Start</label>
+                                <InputDate Type="InputDateType.Time" id="start" class="form-control" @bind-Value="slotForm.StartTime" />
+                            </div>
+                            <div class="col-sm-4">
+                                <label for="end" class="form-label">End</label>
+                                <InputDate Type="InputDateType.Time" id="end" class="form-control" @bind-Value="slotForm.EndTime" />
+                            </div>
+                            <div class="col-sm-4">
+                                <label for="capacity" class="form-label">Helpers needed</label>
+                                <InputNumber id="capacity" class="form-control" min="1" max="200" @bind-Value="slotForm.Capacity" />
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary mt-3" disabled="@isSaving">Add slot</button>
+                    </EditForm>
+                </div>
+
+                <p class="mt-3">
+                    <a href="@($"/leader/projects/{project.Id}/roster")">View who signed up →</a>
+                </p>
+            </section>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private bool IsNew => Id is null;
+
+    private ProjectForm projectForm = new();
+    private SlotForm slotForm = new();
+    private ServiceProject? project;
+
+    private bool isLoading = true;
+    private bool notFound;
+    private bool isSaving;
+    private string? feedbackMessage;
+    private bool feedbackSuccess;
+
+    // Runs on first load and again when the URL changes from /new to /{id}/edit.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsNew)
+        {
+            projectForm = new ProjectForm { IsNew = true, Date = DateTime.Today.AddDays(7) };
+            project = null;
+            isLoading = false;
+            return;
+        }
+
+        await LoadProjectAsync(resetForm: true);
+    }
+
+    private async Task LoadProjectAsync(bool resetForm)
+    {
+        try
+        {
+            project = await ProjectService.GetAsync(Id!.Value);
+            notFound = project is null;
+            if (project is not null && resetForm)
+            {
+                projectForm = ProjectForm.FromProject(project);
+            }
+        }
+        catch (Exception)
+        {
+            feedbackMessage = "We couldn't load this project. Please refresh the page.";
+            feedbackSuccess = false;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveProject()
+    {
+        isSaving = true;
+        feedbackMessage = null;
+
+        try
+        {
+            if (IsNew)
+            {
+                var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+                var leaderId = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "";
+
+                var result = await ProjectService.CreateAsync(projectForm, leaderId);
+                feedbackMessage = result.Message;
+                feedbackSuccess = result.Success;
+
+                if (result.Success && result.Id is not null)
+                {
+                    // Continue on the edit page so the leader can add slots right away.
+                    Navigation.NavigateTo($"/leader/projects/{result.Id}/edit");
+                }
+            }
+            else
+            {
+                var result = await ProjectService.UpdateAsync(Id!.Value, projectForm);
+                feedbackMessage = result.Message;
+                feedbackSuccess = result.Success;
+                await LoadProjectAsync(resetForm: false);
+            }
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task AddSlot()
+    {
+        if (project is null) return;
+
+        isSaving = true;
+        feedbackMessage = null;
+
+        try
+        {
+            var result = await ProjectService.AddSlotAsync(project.Id, slotForm);
+            feedbackMessage = result.Message;
+            feedbackSuccess = result.Success;
+
+            if (result.Success)
+            {
+                // Keep the helper count, clear the times for the next slot.
+                slotForm = new SlotForm { Capacity = slotForm.Capacity };
+                await LoadProjectAsync(resetForm: false);
+            }
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task RemoveSlot(Slot slot)
+    {
+        var message = slot.SignUps.Count > 0
+            ? $"Remove the {slot.StartTime:HH:mm} slot? {slot.SignUps.Count} volunteer(s) are signed up and will lose their spot."
+            : $"Remove the {slot.StartTime:HH:mm} slot?";
+
+        if (!await JS.InvokeAsync<bool>("confirm", message))
+            return;
+
+        isSaving = true;
+        try
+        {
+            var result = await ProjectService.RemoveSlotAsync(slot.Id);
+            feedbackMessage = result.Message;
+            feedbackSuccess = result.Success;
+            await LoadProjectAsync(resetForm: false);
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+}

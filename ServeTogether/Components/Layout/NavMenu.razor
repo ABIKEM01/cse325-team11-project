@@ -1,6 +1,15 @@
 ﻿@implements IDisposable
 
+@using ServeTogether.Data
+
 @inject NavigationManager NavigationManager
+
+@*
+    Side navigation. Links depend on who is signed in:
+    - everyone:     Home, Projects
+    - signed in:    My Commitments, account, Logout
+    - Leader role:  Manage Projects, New Project
+*@
 
 <div class="top-row ps-3 navbar navbar-dark">
     <div class="container-fluid">
@@ -8,10 +17,10 @@
     </div>
 </div>
 
-<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+<input type="checkbox" title="Navigation menu" aria-label="Toggle navigation menu" class="navbar-toggler" />
 
 <div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="flex-column">
+    <nav class="flex-column" aria-label="Main">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
                 <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
@@ -24,18 +33,29 @@
             </NavLink>
         </div>
 
+        <AuthorizeView>
+            <Authorized>
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="mycommitments">
+                        <span class="bi bi-calendar-check-nav-menu" aria-hidden="true"></span> My Commitments
+                    </NavLink>
+                </div>
+            </Authorized>
+        </AuthorizeView>
 
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="mycommitments">
-                <span class="bi bi-calendar-check-nav-menu" aria-hidden="true"></span> My Commitments
-            </NavLink>
-        </div>
-
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="auth">
-                <span class="bi bi-lock-nav-menu" aria-hidden="true"></span> Auth Required
-            </NavLink>
-        </div>
+        <AuthorizeView Roles="@SeedData.LeaderRole">
+            <div class="nav-section px-3">Leader</div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="leader/projects" Match="NavLinkMatch.All">
+                    <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Manage Projects
+                </NavLink>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="leader/projects/new">
+                    <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> New Project
+                </NavLink>
+            </div>
+        </AuthorizeView>
 
         <AuthorizeView>
             <Authorized>
@@ -90,4 +110,3 @@
         NavigationManager.LocationChanged -= OnLocationChanged;
     }
 }
-

@@ -1,7 +1,5 @@
-
 @page "/projects/{Id:int}"
 @rendermode InteractiveServer
-@using Microsoft.AspNetCore.Components.Web
 @using System.Security.Claims
 @using Microsoft.EntityFrameworkCore
 @using ServeTogether.Data
@@ -11,35 +9,73 @@
 @inject ApplicationDbContext Db
 @inject SignUpService SignUpService
 @inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
 
-<PageTitle>Project Details</PageTitle>
+@*
+    Project details: shows each time slot with its open spots and lets a member
+    sign up or cancel. Sign-up and cancel rules are enforced on the server in
+    SignUpService, not just by hiding buttons here.
+*@
 
-<h1>Project Details</h1>
+<PageTitle>@(project?.Title ?? "Project Details") | ServeTogether</PageTitle>
+
+<p><a href="/projects">← Back to all projects</a></p>
 
 @if (isLoading)
 {
     <p>Loading project...</p>
 }
+else if (loadError)
+{
+    <div class="alert alert-danger" role="alert">
+        We couldn't load this project right now. Please refresh the page.
+    </div>
+}
 else if (project is null)
 {
-    <div class="alert alert-warning">
-        Project not found.
+    <div class="alert alert-warning" role="alert">
+        Project not found. It may have been removed. <a href="/projects">See upcoming projects</a>.
     </div>
 }
 else
 {
+    var isPast = project.Date.Date < DateTime.Today;
+
     <div class="card p-4 mb-4">
-        <h2>@project.Title</h2>
-        <p>@project.Description</p>
-        <p><strong>Location:</strong> @project.Location</p>
-        <p><strong>Date:</strong> @project.Date.ToString("D")</p>
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+            <h1 class="h2 mb-2">@project.Title</h1>
+            <AuthorizeView Roles="@SeedData.LeaderRole">
+                <div class="d-flex gap-2">
+                    <a class="btn btn-sm btn-outline-primary align-self-start" href="@($"/leader/projects/{project.Id}/edit")">Edit</a>
+                    <a class="btn btn-sm btn-outline-secondary align-self-start" href="@($"/leader/projects/{project.Id}/roster")">Roster</a>
+                </div>
+            </AuthorizeView>
+        </div>
+        <p class="mb-1"><strong>Date:</strong> @project.Date.ToString("dddd, MMMM d, yyyy")</p>
+        <p class="mb-3"><strong>Location:</strong> @project.Location</p>
+        @if (!string.IsNullOrWhiteSpace(project.Description))
+        {
+            <p class="mb-0" style="white-space: pre-line">@project.Description</p>
+        }
     </div>
 
-    <h3>Available Time Slots</h3>
+    @if (!string.IsNullOrWhiteSpace(feedbackMessage))
+    {
+        <div class="alert @(feedbackSuccess ? "alert-success" : "alert-warning")" role="status">
+            @feedbackMessage
+        </div>
+    }
+
+    <h2 class="h3">Time slots</h2>
+
+    @if (isPast)
+    {
+        <div class="alert alert-secondary">This project has already happened, so sign-ups are closed.</div>
+    }
 
     @if (project.Slots.Count == 0)
     {
-        <p>No time slots available.</p>
+        <p>No time slots have been posted yet. Check back soon.</p>
     }
     else
     {
@@ -49,57 +85,68 @@ else
             var alreadySignedUp = signedUpSlotIds.Contains(slot.Id);
 
             <div class="card p-3 mb-3">
-                <h4>
-                    @slot.StartTime.ToString("HH:mm") -
-                    @slot.EndTime.ToString("HH:mm")
-                </h4>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                    <div>
+                        <h3 class="h5 mb-1">
+                            @slot.StartTime.ToString("HH:mm") – @slot.EndTime.ToString("HH:mm")
+                        </h3>
+                        <p class="mb-1">
+                            @if (spotsLeft <= 0)
+                            {
+                                <span class="badge text-bg-secondary">Full</span>
+                            }
+                            else
+                            {
+                                <span>@spotsLeft @(spotsLeft == 1 ? "spot" : "spots") left</span>
+                            }
+                        </p>
+                        <div class="progress" style="height: 6px; width: 200px;" role="progressbar"
+                             aria-label="@($"{slot.SignUps.Count} of {slot.Capacity} spots filled")"
+                             aria-valuenow="@slot.SignUps.Count" aria-valuemin="0" aria-valuemax="@slot.Capacity">
+                            <div class="progress-bar" style="width: @(slot.Capacity == 0 ? 0 : slot.SignUps.Count * 100 / slot.Capacity)%"></div>
+                        </div>
+                    </div>
 
-                <p>
-                    <strong>Available spots:</strong>
-                    @spotsLeft spots left
-                </p>
-
-                <p class="text-muted">
-                    @(slot.SignUps.Count) of @slot.Capacity volunteers registered
-                </p>
-
-                @if (alreadySignedUp)
-                {
-                    <button class="btn btn-success" disabled>
-                        Already signed up
-                    </button>
-                }
-                else if (spotsLeft <= 0)
-                {
-                    <button class="btn btn-secondary" disabled>
-                        Full
-                    </button>
-                }
-                else if (userId is null)
-                {
-                    <a class="btn btn-primary"
-                       href="@($"/Account/Login?ReturnUrl={Uri.EscapeDataString($"/projects/{Id}")}")">
-                        Log in to sign up
-                    </a>
-                }
-                else
-                {
-                    <button class="btn btn-primary"
-                            disabled="@isSubmitting"
-                            @onclick="() => SignUp(slot.Id)">
-                        Sign up
-                    </button>
-                }
+                    <div>
+                        @if (alreadySignedUp)
+                        {
+                            <span class="text-success fw-semibold me-2">You're signed up</span>
+                            @if (!isPast)
+                            {
+                                <button type="button" class="btn btn-outline-danger"
+                                        disabled="@isSubmitting"
+                                        @onclick="() => CancelSignUp(slot.Id)">
+                                    Cancel
+                                </button>
+                            }
+                        }
+                        else if (isPast)
+                        {
+                            <button type="button" class="btn btn-secondary" disabled>Closed</button>
+                        }
+                        else if (spotsLeft <= 0)
+                        {
+                            <button type="button" class="btn btn-secondary" disabled>Full</button>
+                        }
+                        else if (userId is null)
+                        {
+                            <a class="btn btn-primary"
+                               href="@($"/Account/Login?ReturnUrl={Uri.EscapeDataString($"/projects/{Id}")}")">
+                                Log in to sign up
+                            </a>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-primary"
+                                    disabled="@isSubmitting"
+                                    @onclick="() => SignUp(slot.Id)">
+                                Sign up
+                            </button>
+                        }
+                    </div>
+                </div>
             </div>
         }
-    }
-
-    @if (!string.IsNullOrWhiteSpace(feedbackMessage))
-    {
-        <div class="alert @(feedbackSuccess ? "alert-success" : "alert-warning")"
-             role="alert">
-            @feedbackMessage
-        </div>
     }
 }
 
@@ -113,6 +160,7 @@ else
     private string? feedbackMessage;
     private bool feedbackSuccess;
     private bool isLoading = true;
+    private bool loadError;
     private bool isSubmitting;
 
     protected override async Task OnInitializedAsync()
@@ -131,30 +179,39 @@ else
 
     private async Task LoadProject()
     {
-        isLoading = true;
-
-        project = await Db.ServiceProjects
-            .AsNoTracking()
-            .Include(p => p.Slots)
-                .ThenInclude(s => s.SignUps)
-            .FirstOrDefaultAsync(p => p.Id == Id);
-
-        if (!string.IsNullOrWhiteSpace(userId))
+        try
         {
-            var signedUpSlots = await Db.SignUps
+            project = await Db.ServiceProjects
                 .AsNoTracking()
-                .Where(s => s.UserId == userId)
-                .Select(s => s.SlotId)
-                .ToListAsync();
+                .Include(p => p.Slots)
+                    .ThenInclude(s => s.SignUps)
+                .FirstOrDefaultAsync(p => p.Id == Id);
 
-            signedUpSlotIds = signedUpSlots.ToHashSet();
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                var signedUpSlots = await Db.SignUps
+                    .AsNoTracking()
+                    .Where(s => s.UserId == userId)
+                    .Select(s => s.SlotId)
+                    .ToListAsync();
+
+                signedUpSlotIds = signedUpSlots.ToHashSet();
+            }
+            else
+            {
+                signedUpSlotIds.Clear();
+            }
+
+            loadError = false;
         }
-        else
+        catch (Exception)
         {
-            signedUpSlotIds.Clear();
+            loadError = true;
         }
-
-        isLoading = false;
+        finally
+        {
+            isLoading = false;
+        }
     }
 
     private async Task SignUp(int slotId)
@@ -193,6 +250,9 @@ else
     private async Task CancelSignUp(int slotId)
     {
         if (string.IsNullOrWhiteSpace(userId))
+            return;
+
+        if (!await JS.InvokeAsync<bool>("confirm", "Cancel your spot in this time slot?"))
             return;
 
         isSubmitting = true;

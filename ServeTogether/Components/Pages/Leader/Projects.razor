@@ -1,0 +1,149 @@
+@page "/leader/projects"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = SeedData.LeaderRole)]
+
+@using Microsoft.AspNetCore.Authorization
+@using ServeTogether.Data
+@using ServeTogether.Models
+@using ServeTogether.Services
+
+@inject ProjectService ProjectService
+@inject IJSRuntime JS
+
+@* Leader dashboard: every project (past and upcoming) with edit, roster and delete. *@
+
+<PageTitle>Manage Projects | ServeTogether</PageTitle>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="mb-0">Manage Projects</h1>
+    <a class="btn btn-primary" href="/leader/projects/new">+ New project</a>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(feedbackMessage))
+{
+    <div class="alert @(feedbackSuccess ? "alert-success" : "alert-danger")" role="status">
+        @feedbackMessage
+    </div>
+}
+
+@if (isLoading)
+{
+    <p>Loading projects...</p>
+}
+else if (loadError)
+{
+    <div class="alert alert-danger" role="alert">
+        We couldn't load the projects right now. Please refresh the page.
+    </div>
+}
+else if (projects.Count == 0)
+{
+    <div class="alert alert-info">
+        No projects yet. <a href="/leader/projects/new">Create the first one</a>.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <caption class="visually-hidden">All service projects</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Project</th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Slots</th>
+                    <th scope="col">Volunteers</th>
+                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var project in projects)
+                {
+                    var isPast = project.Date.Date < DateTime.Today;
+                    var filled = project.Slots.Sum(s => s.SignUps.Count);
+                    var capacity = project.Slots.Sum(s => s.Capacity);
+
+                    <tr>
+                        <td>
+                            <strong>@project.Title</strong>
+                            <div class="small text-body-secondary">@project.Location</div>
+                        </td>
+                        <td>
+                            @project.Date.ToString("ddd, MMM d, yyyy")
+                            @if (isPast)
+                            {
+                                <span class="badge text-bg-secondary ms-1">Past</span>
+                            }
+                        </td>
+                        <td>@project.Slots.Count</td>
+                        <td>@filled of @capacity</td>
+                        <td class="text-end text-nowrap">
+                            <a class="btn btn-sm btn-outline-primary" href="@($"/leader/projects/{project.Id}/edit")"
+                               aria-label="@($"Edit {project.Title}")">Edit</a>
+                            <a class="btn btn-sm btn-outline-secondary" href="@($"/leader/projects/{project.Id}/roster")"
+                               aria-label="@($"Roster for {project.Title}")">Roster</a>
+                            <button type="button" class="btn btn-sm btn-outline-danger"
+                                    disabled="@isBusy"
+                                    aria-label="@($"Delete {project.Title}")"
+                                    @onclick="() => Delete(project)">
+                                Delete
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<ServiceProject> projects = new();
+    private bool isLoading = true;
+    private bool loadError;
+    private bool isBusy;
+    private string? feedbackMessage;
+    private bool feedbackSuccess;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            projects = await ProjectService.GetAllAsync();
+            loadError = false;
+        }
+        catch (Exception)
+        {
+            loadError = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task Delete(ServiceProject project)
+    {
+        var volunteers = project.Slots.Sum(s => s.SignUps.Count);
+        var warning = volunteers > 0
+            ? $"Delete \"{project.Title}\"? {volunteers} volunteer sign-up(s) will also be removed. This can't be undone."
+            : $"Delete \"{project.Title}\"? This can't be undone.";
+
+        if (!await JS.InvokeAsync<bool>("confirm", warning))
+            return;
+
+        isBusy = true;
+        try
+        {
+            var result = await ProjectService.DeleteAsync(project.Id);
+            feedbackMessage = result.Message;
+            feedbackSuccess = result.Success;
+            await LoadAsync();
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+}

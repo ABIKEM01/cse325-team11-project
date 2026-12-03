@@ -1,12 +1,8 @@
-﻿
-@page "/mycommitments"
+﻿@page "/mycommitments"
 @rendermode InteractiveServer
 
 @using System.Security.Claims
 @using Microsoft.EntityFrameworkCore
-@using Microsoft.AspNetCore.Components.Authorization
-@using Microsoft.AspNetCore.Components
-
 @using ServeTogether.Data
 @using ServeTogether.Models
 @using ServeTogether.Services
@@ -16,11 +12,21 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IJSRuntime JS
 
-<PageTitle>My Commitments</PageTitle>
+@* The signed-in member's upcoming sign-ups, soonest first, with a Cancel button on each. *@
+
+<PageTitle>My Commitments | ServeTogether</PageTitle>
 
 <h1>My Commitments</h1>
 
-<p>View and manage the service projects you have signed up for.</p>
+<p>Where you're serving and when, soonest first.</p>
+
+@* Shown above the list so the message stays visible even after the last commitment is cancelled. *@
+@if (!string.IsNullOrWhiteSpace(feedbackMessage))
+{
+    <div class="alert @(feedbackSuccess ? "alert-success" : "alert-warning")" role="status">
+        @feedbackMessage
+    </div>
+}
 
 @if (isLoading)
 {
@@ -29,54 +35,54 @@
 else if (string.IsNullOrWhiteSpace(userId))
 {
     <div class="alert alert-warning">
-        Please <a href="/Account/Login">log in</a> to view your commitments.
+        Please <a href="/Account/Login?ReturnUrl=%2Fmycommitments">log in</a> to view your commitments.
+    </div>
+}
+else if (loadError)
+{
+    <div class="alert alert-danger" role="alert">
+        We couldn't load your commitments right now. Please refresh the page.
     </div>
 }
 else if (commitments.Count == 0)
 {
     <div class="alert alert-info">
-        You haven't signed up for any service projects yet.
-        <a href="/projects">Browse available projects</a>.
+        You haven't signed up for anything coming up.
+        <a href="/projects">Browse upcoming projects</a>.
     </div>
 }
 else
 {
-    @if (!string.IsNullOrWhiteSpace(feedbackMessage))
-    {
-        <div class="alert @(feedbackSuccess ? "alert-success" : "alert-warning")"
-             role="alert">
-            @feedbackMessage
-        </div>
-    }
-
     @foreach (var commitment in commitments)
     {
-        <div class="card p-4 mb-3">
+        var slot = commitment.Slot!;
+        var project = slot.ServiceProject!;
 
-            <h4>@commitment.Slot?.ServiceProject?.Title</h4>
+        <div class="card p-3 mb-3">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <div class="date-badge" aria-hidden="true">
+                    <span class="date-badge-month">@project.Date.ToString("MMM").ToUpperInvariant()</span>
+                    <span class="date-badge-day">@project.Date.Day</span>
+                </div>
 
-            <p>
-                <strong>Date:</strong>
-                @commitment.Slot?.ServiceProject?.Date.ToString("D")
-            </p>
+                <div class="flex-grow-1">
+                    <h2 class="h5 mb-1">
+                        <a href="@($"/projects/{project.Id}")">@project.Title</a>
+                    </h2>
+                    <p class="mb-0 text-body-secondary">
+                        @project.Date.ToString("dddd, MMMM d") ·
+                        @slot.StartTime.ToString("HH:mm") – @slot.EndTime.ToString("HH:mm") ·
+                        @project.Location
+                    </p>
+                </div>
 
-            <p>
-                <strong>Location:</strong>
-                @commitment.Slot?.ServiceProject?.Location
-            </p>
-
-            <p>
-                <strong>Time:</strong>
-                @commitment.Slot?.StartTime.ToString("HH:mm") -
-                @commitment.Slot?.EndTime.ToString("HH:mm")
-            </p>
-
-            <button class="btn btn-danger"
-                    disabled="@isCancelling"
-                    @onclick="() => CancelCommitment(commitment.Id)">
-                Cancel commitment
-            </button>
-
+                <button type="button" class="btn btn-outline-danger"
+                        disabled="@isCancelling"
+                        aria-label="@($"Cancel {project.Title} at {slot.StartTime:HH:mm}")"
+                        @onclick="() => CancelCommitment(slot.Id)">
+                    Cancel
+                </button>
+            </div>
         </div>
     }
 }
@@ -89,6 +95,7 @@ else
 
     private bool feedbackSuccess;
     private bool isLoading = true;
+    private bool loadError;
     private bool isCancelling;
 
     protected override async Task OnInitializedAsync()
@@ -104,27 +111,40 @@ else
 
     private async Task LoadCommitments()
     {
-        isLoading = true;
-
-        if (!string.IsNullOrWhiteSpace(userId))
+        try
         {
-            commitments = await Db.SignUps
-                .AsNoTracking()
-                .Include(s => s.Slot)
-                    .ThenInclude(slot => slot!.ServiceProject)
-                .Where(s => s.UserId == userId)
-                .OrderBy(s => s.Slot!.ServiceProject!.Date)
-                .ToListAsync();
-        }
-        else
-        {
-            commitments.Clear();
-        }
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                var today = DateTime.Today;
 
-        isLoading = false;
+                commitments = await Db.SignUps
+                    .AsNoTracking()
+                    .Include(s => s.Slot)
+                        .ThenInclude(slot => slot!.ServiceProject)
+                    .Where(s => s.UserId == userId && s.Slot!.ServiceProject!.Date >= today)
+                    .OrderBy(s => s.Slot!.StartTime)
+                    .ToListAsync();
+            }
+            else
+            {
+                commitments.Clear();
+            }
+
+            loadError = false;
+        }
+        catch (Exception)
+        {
+            loadError = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
     }
 
-    private async Task CancelCommitment(int signUpId)
+    // FIXED: CancelAsync expects the slot id. This used to pass the sign-up id,
+    // so cancelling from this page found nothing and silently failed.
+    private async Task CancelCommitment(int slotId)
     {
         if (string.IsNullOrWhiteSpace(userId))
             return;
@@ -142,7 +162,7 @@ else
 
         try
         {
-            var result = await SignUpService.CancelAsync(signUpId, userId);
+            var result = await SignUpService.CancelAsync(slotId, userId);
 
             feedbackMessage = result.Message;
             feedbackSuccess = result.Success;
