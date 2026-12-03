@@ -4,7 +4,7 @@ ServeTogether is a Blazor web app where ward and stake leaders post service proj
 
 CSE 325: .NET Software Development, BYU-Idaho · Team 11
 
-- **Live app:** _add the deployed URL here_
+- **Live app:** https://servetogether-team11.onrender.com/
 - **Trello board:** https://trello.com/b/1RMCQ9qr/team-11-cse-325-project
 - **Demo video:** _add the YouTube link here_
 
