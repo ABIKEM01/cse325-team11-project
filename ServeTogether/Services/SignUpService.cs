@@ -74,4 +74,22 @@ public class SignUpService(ApplicationDbContext db)
             return new(false, "You have already signed up for this time slot.");
         }
     }
+
+    public async Task<SignUpResult> CancelAsync(int slotId, string userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            return new(false, "You must be logged in to cancel a signup.");
+
+        var signUp = await db.SignUps
+            .FirstOrDefaultAsync(s =>
+                s.SlotId == slotId && s.UserId == userId);
+
+        if (signUp is null)
+            return new(false, "You are not signed up for this time slot.");
+
+        db.SignUps.Remove(signUp);
+        await db.SaveChangesAsync();
+
+        return new(true, "Your signup has been cancelled successfully.");
+    }
 }
