@@ -1,0 +1,91 @@
+@page "/leader/projects/{Id:int}/roster"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = SeedData.LeaderRole)]
+
+@using Microsoft.AspNetCore.Authorization
+@using ServeTogether.Data
+@using ServeTogether.Models
+@using ServeTogether.Services
+
+@inject ProjectService ProjectService
+@inject IJSRuntime JS
+
+@* Leader view of who signed up for each slot, with a print-friendly layout. *@
+
+<PageTitle>Roster | ServeTogether</PageTitle>
+
+<p class="no-print"><a href="/leader/projects">← Back to Manage Projects</a></p>
+
+@if (isLoading)
+{
+    <p>Loading roster...</p>
+}
+else if (project is null)
+{
+    <div class="alert alert-warning" role="alert">
+        This project doesn't exist. It may have been deleted.
+    </div>
+}
+else
+{
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h1 class="mb-1">@project.Title</h1>
+            <p class="mb-0 text-body-secondary">
+                @project.Date.ToString("dddd, MMMM d, yyyy") · @project.Location
+            </p>
+        </div>
+        <div class="no-print d-flex gap-2">
+            <a class="btn btn-outline-primary" href="@($"/leader/projects/{project.Id}/edit")">Edit project</a>
+            <button type="button" class="btn btn-primary" @onclick="Print">Print roster</button>
+        </div>
+    </div>
+
+    @if (project.Slots.Count == 0)
+    {
+        <p>This project has no time slots yet.</p>
+    }
+
+    @foreach (var slot in project.Slots.OrderBy(s => s.StartTime))
+    {
+        <section class="mb-4 roster-slot" aria-label="@($"Slot {slot.StartTime:HH:mm} to {slot.EndTime:HH:mm}")">
+            <h2 class="h5">
+                @slot.StartTime.ToString("HH:mm") – @slot.EndTime.ToString("HH:mm")
+                <span class="text-body-secondary fw-normal">(@slot.SignUps.Count of @slot.Capacity filled)</span>
+            </h2>
+
+            @if (slot.SignUps.Count == 0)
+            {
+                <p class="text-body-secondary">No one has signed up yet.</p>
+            }
+            else
+            {
+                <ol>
+                    @foreach (var signUp in slot.SignUps.OrderBy(s => s.SignedUpAt))
+                    {
+                        <li>
+                            @(signUp.User?.Email ?? "Unknown member")
+                            <span class="small text-body-secondary">signed up @signUp.SignedUpAt.ToLocalTime().ToString("MMM d")</span>
+                        </li>
+                    }
+                </ol>
+            }
+        </section>
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private ServiceProject? project;
+    private bool isLoading = true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        project = await ProjectService.GetRosterAsync(Id);
+        isLoading = false;
+    }
+
+    // Opens the browser's print dialog (JS interop); print styles in app.css hide the menu.
+    private async Task Print() => await JS.InvokeVoidAsync("print");
+}

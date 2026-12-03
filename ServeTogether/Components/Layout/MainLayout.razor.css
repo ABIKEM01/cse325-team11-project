@@ -9,7 +9,8 @@ main {
 }
 
 .sidebar {
-    background-image: linear-gradient(180deg, rgb(5, 39, 103) 0%, #3a0647 70%);
+    /* ServeTogether brand: deep teal to navy (white text passes WCAG AA on both ends) */
+    background-image: linear-gradient(180deg, #0b4f5c 0%, #12284a 75%);
 }
 
 .top-row {
@@ -89,8 +90,28 @@ main {
 }
 
     #blazor-error-ui .dismiss {
+        background: none;
+        border: 0;
         cursor: pointer;
         position: absolute;
         right: 0.75rem;
         top: 0.5rem;
     }
+
+main {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+.content {
+    flex: 1;
+}
+
+.site-footer {
+    border-top: 1px solid #d6d5d5;
+    color: #595959;
+    font-size: 0.875rem;
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+}

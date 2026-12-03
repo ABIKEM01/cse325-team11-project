@@ -131,3 +131,14 @@
         overflow-y: auto;
     }
 }
+
+/* Small "Leader" heading above the leader-only links */
+.nav-section {
+    color: #cfe3e8;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding-top: 0.75rem;
+    padding-bottom: 0.25rem;
+}
