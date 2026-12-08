@@ -8,11 +8,7 @@ namespace ServeTogether.Services;
 public record ServiceResult(bool Success, string Message, int? Id = null);
 
 /// <summary>
-/// Everything a leader does to projects and slots: create, edit, delete,
-/// add and remove time slots, and read the sign-up roster.
-/// Pages that call this are protected with [Authorize(Roles = "Leader")];
-/// the service itself re-checks the data rules so a bad request can't
-/// get past it even if the browser validation is bypassed.
+/// Manages projects, time slots, helper limits, and volunteer rosters.
 /// </summary>
 public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> logger)
 {
@@ -37,7 +33,7 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
             .FirstOrDefaultAsync(p => p.Id == id);
     }
 
-    /// <summary>One project with every slot's volunteers (for the roster page).</summary>
+    /// <summary>One project with every slot's volunteers.</summary>
     public async Task<ServiceProject?> GetRosterAsync(int id)
     {
         return await db.ServiceProjects
@@ -62,7 +58,8 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
         var project = new ServiceProject
         {
             Title = form.Title.Trim(),
-            Description = string.IsNullOrWhiteSpace(form.Description) ? null : form.Description.Trim(),
+            Description = string.IsNullOrWhiteSpace(form.Description)
+                ? null : form.Description.Trim(),
             Location = form.Location.Trim(),
             Date = form.Date.Value.Date,
             CreatedById = leaderId
@@ -70,7 +67,9 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
 
         return await SaveAsync(
             () => db.ServiceProjects.Add(project),
-            () => new ServiceResult(true, $"\"{project.Title}\" was created. Now add its time slots.", project.Id),
+            () => new ServiceResult(true,
+                $"\"{project.Title}\" was created. Now add its time slots.",
+                project.Id),
             "creating the project");
     }
 
@@ -88,8 +87,9 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
 
         var newDate = form.Date.Value.Date;
 
-        // If the date moved, move every slot with it so the times stay on the project's day.
+        // Move existing slots when the project date changes.
         var shift = newDate - project.Date.Date;
+
         if (shift != TimeSpan.Zero)
         {
             foreach (var slot in project.Slots)
@@ -100,7 +100,8 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
         }
 
         project.Title = form.Title.Trim();
-        project.Description = string.IsNullOrWhiteSpace(form.Description) ? null : form.Description.Trim();
+        project.Description = string.IsNullOrWhiteSpace(form.Description)
+            ? null : form.Description.Trim();
         project.Location = form.Location.Trim();
         project.Date = newDate;
 
@@ -110,20 +111,26 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
             "saving the project");
     }
 
-    /// <summary>Deletes a project. Its slots and sign-ups are removed by cascade delete.</summary>
+    /// <summary>Deletes a project and its associated slots and sign-ups.</summary>
     public async Task<ServiceResult> DeleteAsync(int id)
     {
-        var project = await db.ServiceProjects.FirstOrDefaultAsync(p => p.Id == id);
+        var project = await db.ServiceProjects
+            .FirstOrDefaultAsync(p => p.Id == id);
+
         if (project is null)
             return new(false, "This project was already deleted.");
 
         var title = project.Title;
+
         return await SaveAsync(
             () => db.ServiceProjects.Remove(project),
             () => new ServiceResult(true, $"\"{title}\" was deleted."),
             "deleting the project");
     }
 
+    /// <summary>
+    /// Creates a time slot with a valid helper capacity and time range.
+    /// </summary>
     public async Task<ServiceResult> AddSlotAsync(int projectId, SlotForm form)
     {
         if (form.StartTime is null || form.EndTime is null)
@@ -142,7 +149,6 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
         if (project is null)
             return new(false, "This project no longer exists.");
 
-        // Slots are stored as full date-times on the project's day.
         var slot = new Slot
         {
             ServiceProjectId = projectId,
@@ -151,16 +157,99 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
             Capacity = form.Capacity
         };
 
+        // Prevent overlapping slots within the same project.
+        var hasOverlap = await db.Slots.AnyAsync(s =>
+            s.ServiceProjectId == projectId &&
+            s.StartTime < slot.EndTime &&
+            s.EndTime > slot.StartTime);
+
+        if (hasOverlap)
+        {
+            return new(false,
+                "This time slot overlaps with an existing slot.");
+        }
+
         return await SaveAsync(
             () => db.Slots.Add(slot),
-            () => new ServiceResult(true, $"Added the {form.StartTime:HH:mm}–{form.EndTime:HH:mm} slot.", slot.Id),
+            () => new ServiceResult(true,
+                $"Added the {form.StartTime:HH:mm}–{form.EndTime:HH:mm} slot.",
+                slot.Id),
             "adding the time slot");
     }
 
-    /// <summary>Removes a slot. Anyone signed up for it is removed too (cascade).</summary>
+    /// <summary>
+    /// Updates an existing time slot while preserving volunteer sign-ups.
+    /// </summary>
+    public async Task<ServiceResult> UpdateSlotAsync(
+        int projectId, int slotId, SlotForm form)
+    {
+        if (form.StartTime is null || form.EndTime is null)
+            return new(false, "Please pick a start and end time.");
+
+        if (form.EndTime <= form.StartTime)
+            return new(false, "The end time must be after the start time.");
+
+        if (form.Capacity is < 1 or > 200)
+            return new(false, "Helpers needed must be between 1 and 200.");
+
+        var slot = await db.Slots
+            .Include(s => s.ServiceProject)
+            .FirstOrDefaultAsync(s =>
+                s.Id == slotId &&
+                s.ServiceProjectId == projectId);
+
+        if (slot is null || slot.ServiceProject is null)
+            return new(false, "This time slot no longer exists.");
+
+        // Protect volunteers who have already registered.
+        var signUpCount = await db.Entry(slot)
+            .Collection(s => s.SignUps)
+            .Query()
+            .CountAsync();
+
+        if (form.Capacity < signUpCount)
+        {
+            return new(false,
+                $"Capacity cannot be lower than the {signUpCount} existing sign-ups.");
+        }
+
+        var startTime = slot.ServiceProject.Date.Date
+            .Add(form.StartTime.Value.ToTimeSpan());
+
+        var endTime = slot.ServiceProject.Date.Date
+            .Add(form.EndTime.Value.ToTimeSpan());
+
+        // Check for overlaps, excluding the slot being edited.
+        var hasOverlap = await db.Slots.AnyAsync(s =>
+            s.ServiceProjectId == projectId &&
+            s.Id != slotId &&
+            s.StartTime < endTime &&
+            s.EndTime > startTime);
+
+        if (hasOverlap)
+        {
+            return new(false,
+                "This time slot overlaps with another slot.");
+        }
+
+        return await SaveAsync(
+            () =>
+            {
+                slot.StartTime = startTime;
+                slot.EndTime = endTime;
+                slot.Capacity = form.Capacity;
+            },
+            () => new ServiceResult(
+                true, "The time slot was updated successfully.", slot.Id),
+            "updating the time slot");
+    }
+
+    /// <summary>Removes a slot and its associated sign-ups.</summary>
     public async Task<ServiceResult> RemoveSlotAsync(int slotId)
     {
-        var slot = await db.Slots.FirstOrDefaultAsync(s => s.Id == slotId);
+        var slot = await db.Slots
+            .FirstOrDefaultAsync(s => s.Id == slotId);
+
         if (slot is null)
             return new(false, "This time slot was already removed.");
 
@@ -171,11 +260,12 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
     }
 
     /// <summary>
-    /// Runs a change and saves it. On a database error it logs the details for
-    /// developers, clears the half-applied change, and returns a friendly message
-    /// instead of crashing the page.
+    /// Saves database changes and handles database errors gracefully.
     /// </summary>
-    private async Task<ServiceResult> SaveAsync(Action change, Func<ServiceResult> onSuccess, string what)
+    private async Task<ServiceResult> SaveAsync(
+        Action change,
+        Func<ServiceResult> onSuccess,
+        string what)
     {
         try
         {
@@ -187,7 +277,9 @@ public class ProjectService(ApplicationDbContext db, ILogger<ProjectService> log
         {
             logger.LogError(ex, "Database error while {Action}", what);
             db.ChangeTracker.Clear();
-            return new(false, $"Something went wrong while {what}. Please try again.");
+
+            return new(false,
+                $"Something went wrong while {what}. Please try again.");
         }
     }
 }
