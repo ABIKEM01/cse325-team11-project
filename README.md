@@ -6,7 +6,7 @@ CSE 325: .NET Software Development, BYU-Idaho · Team 11
 
 - **Live app:** https://servetogether-team11.onrender.com/
 - **Trello board:** https://trello.com/b/1RMCQ9qr/team-11-cse-325-project
-- **Demo video:** _add the YouTube link here_
+- **Demo video:** https://www.youtube.com/watch?v=cgknw6IAvRg
 
 ## Team
 
